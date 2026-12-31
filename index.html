@@ -8681,6 +8681,11 @@
     const getTodayInfo = () => { const n = new Date(); return { now: n, year: n.getFullYear(), month: n.getMonth(), day: n.getDate(), key: formatDateKey(n.getFullYear(), n.getMonth(), n.getDate()) }; };
     let lastKnownToday = getTodayInfo();
     const parseLocalDate = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+    function addDaysToDateKey(ds, delta) {
+      const d = parseLocalDate(ds);
+      d.setDate(d.getDate() + delta);
+      return formatDateKey(d.getFullYear(), d.getMonth(), d.getDate());
+    }
     const fmtNum = (n, d = 2) => Math.abs(n) < 0.005 ? "0" : Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
     const fmtInt = (n) => Math.round(n).toLocaleString("en-US");
     const genId = (p) => p + "_" + Math.random().toString(36).slice(2, 9);
