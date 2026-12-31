@@ -1,0 +1,83 @@
+{
+  "name": "Cash Vault — Personal Wallet",
+  "short_name": "Cash Vault",
+  "description": "Private personal cash tracker, Haolat ledger, Telegram bot sync and A4 PDF statements.",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait-primary",
+  "background_color": "#080C12",
+  "theme_color": "#0B4F7A",
+  "lang": "en",
+  "categories": [
+    "finance",
+    "productivity",
+    "utilities"
+  ],
+  "icons": [
+    {
+      "src": "icon2.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon1.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon1.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Quick Add Entry",
+      "short_name": "Add Entry",
+      "description": "Open Cash Vault directly on the math numpad",
+      "url": "./index.html?action=add",
+      "icons": [
+        {
+          "src": "icon2.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Activity",
+      "short_name": "Activity",
+      "description": "Browse all personal cash transactions",
+      "url": "./index.html?tab=activity",
+      "icons": [
+        {
+          "src": "icon2.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Haolat",
+      "short_name": "Haolat",
+      "description": "Check borrowed and lent balances",
+      "url": "./index.html?tab=haolat",
+      "icons": [
+        {
+          "src": "icon2.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}
