@@ -7324,6 +7324,34 @@
       #cashReportSheet { max-width: 100% !important; border: none; }
     }
 
+
+    /* ====== AUTO CARRY-FORWARD (LOCKED) STYLING ====== */
+    .cw-tx-card.is-carry {
+      border-style: dashed;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.07), var(--input-bg) 70%);
+    }
+    body[data-theme="dark"] .cw-tx-card.is-carry {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.09), var(--input-bg) 70%);
+    }
+    .cw-carry-ico {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(14, 165, 233, 0.16);
+      color: #0284c7;
+    }
+    body[data-theme="dark"] .cw-carry-ico { color: #38bdf8; }
+    .cw-carry-ico .ico { width: 13px; height: 13px; }
+    .cw-mfs-tx-tag.is-locked { color: var(--mfs-accent, #0284c7); }
+    .cw-mfs-tx-ico.is-carry {
+      background: rgba(14, 165, 233, 0.15);
+      color: #0284c7;
+    }
+    body[data-theme="dark"] .cw-mfs-tx-ico.is-carry { color: #38bdf8; }
   </style>
 </head>
 
@@ -7834,6 +7862,7 @@
             <div class="panel-title">
               <span class="inline-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg> Statement &amp; CSV Controls</span>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="setCashReportToViewMonth()">This Month</button>
                 <button type="button" class="btn btn-ghost btn-sm" onclick="resetCashReportFilters()"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg> All Time</button>
                 <button type="button" class="btn btn-peach btn-sm" onclick="exportMyCashCSV()"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Download CSV</button>
                 <button type="button" class="cw-pill-btn" onclick="exportMyCashJSON()"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> JSON Backup</button>
@@ -8664,7 +8693,16 @@
       if (bw) { bw.classList.toggle("active", sub === "wallet"); bw.setAttribute("aria-selected", sub === "wallet" ? "true" : "false"); }
       if (br) { br.classList.toggle("active", sub === "report"); br.setAttribute("aria-selected", sub === "report" ? "true" : "false"); }
       animateTabEnter(document.getElementById(sub === "report" ? "cash-sub-report" : "cash-sub-wallet"));
-      if (sub === "report") renderCashLetterReport();
+      if (sub === "report") {
+        if (cwRangeMode === "month") syncCashReportDatesToMonth(cwViewYear, cwViewMonth);
+        else {
+          const rs = document.getElementById("cashRepStart");
+          const re = document.getElementById("cashRepEnd");
+          if (rs) rs.value = "";
+          if (re) re.value = "";
+        }
+        renderCashLetterReport();
+      }
     }
 
     const bootGuard = setTimeout(() => {
@@ -8883,7 +8921,111 @@
 
     const INCOME_CATS = ["Home / Family", "Tuition / Salary", "Freelance / Bonus", "Other Income"];
     const EXPENSE_CATS = ["Food & Snacks", "Transport", "Mobile & Internet", "Shopping & Clothes", "Bills & Study", "Other Cost"];
-    const CAT_COLORS = { "Food & Snacks": "var(--cat-food)", "Transport": "var(--cat-trans)", "Mobile & Internet": "var(--cat-net)", "Shopping & Clothes": "var(--cat-shop)", "Bills & Study": "var(--cat-bill)", "Other Cost": "var(--cat-other)" };
+    const CARRY_CATEGORY = "Transfer from Previous Month";
+    const CARRY_NOTE = "transfer from previous month";
+    const CAT_COLORS = {
+      "Food & Snacks": "var(--cat-food)",
+      "Transport": "var(--cat-trans)",
+      "Mobile & Internet": "var(--cat-net)",
+      "Shopping & Clothes": "var(--cat-shop)",
+      "Bills & Study": "var(--cat-bill)",
+      "Other Cost": "var(--cat-other)",
+      "Transfer from Previous Month": "#0ea5e9"
+    };
+
+    function isCarryForwardEntry(x) {
+      return !!(x && (x.isCarryForward || String(x.id || "").startsWith("carry_")));
+    }
+
+    function getRealCashEntries() {
+      const raw = (currentUserProfile && Array.isArray(currentUserProfile.personalCash)) ? currentUserProfile.personalCash : [];
+      return raw.filter((x) => x && !isCarryForwardEntry(x));
+    }
+
+    function buildCarryForwardEntryForMonth(realEntries, year, month) {
+      const startKey = formatDateKey(year, month, 1);
+      const before = (realEntries || []).filter((x) => x && x.date && x.date < startKey);
+      if (!before.length) return null;
+      const closing = cwRound2(calcCwTotals(before).net);
+      if (Math.abs(closing) < 0.005) return null;
+      const prevDt = new Date(year, month - 1, 1);
+      const mk = getCwMonthKey(year, month);
+      return {
+        id: `carry_${mk}`,
+        type: closing > 0 ? "income" : "expense",
+        category: CARRY_CATEGORY,
+        amount: cwRound2(Math.abs(closing)),
+        date: startKey,
+        note: CARRY_NOTE,
+        isCarryForward: true,
+        locked: true,
+        fromMonth: getCwMonthKey(prevDt.getFullYear(), prevDt.getMonth()),
+        fromLabel: `${MONTH_NAMES[prevDt.getMonth()]} ${prevDt.getFullYear()}`
+      };
+    }
+
+    function getMonthEntriesWithCarry(realEntries, year, month) {
+      const mk = getCwMonthKey(year, month);
+      const realMonth = (realEntries || []).filter((x) => x && x.date && x.date.slice(0, 7) === mk);
+      const carry = buildCarryForwardEntryForMonth(realEntries, year, month);
+      return carry ? [...realMonth, carry] : realMonth;
+    }
+
+    function getAllEntriesWithCarry(realEntries, extraYear, extraMonth) {
+      const list = realEntries || [];
+      const validMonths = list
+        .map((x) => (x && x.date && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? x.date.slice(0, 7) : ""))
+        .filter(Boolean)
+        .sort();
+      if (!validMonths.length) return [...list];
+
+      const t = getTodayInfo();
+      const maxCandidate = [
+        validMonths[validMonths.length - 1],
+        getCwMonthKey(t.year, t.month),
+        (typeof extraYear === "number" && typeof extraMonth === "number") ? getCwMonthKey(extraYear, extraMonth) : ""
+      ].filter(Boolean).sort().pop();
+
+      const [fy, fm] = validMonths[0].split("-").map(Number);
+      const [ly, lm1] = maxCandidate.split("-").map(Number);
+      const lm = lm1 - 1;
+      const carries = [];
+      let y = fy, m = fm - 1;
+      m++;
+      if (m > 11) { m = 0; y++; }
+      let safety = 0;
+      while ((y < ly || (y === ly && m <= lm)) && safety < 240) {
+        const c = buildCarryForwardEntryForMonth(list, y, m);
+        if (c) carries.push(c);
+        m++;
+        if (m > 11) { m = 0; y++; }
+        safety++;
+      }
+      return [...list, ...carries];
+    }
+
+    function sortCwEntries(a, b, dir = "desc") {
+      const da = String((a && a.date) || "");
+      const db = String((b && b.date) || "");
+      const cmp = dir === "desc" ? db.localeCompare(da) : da.localeCompare(db);
+      if (cmp !== 0) return cmp;
+      const ca = isCarryForwardEntry(a) ? 1 : 0;
+      const cb = isCarryForwardEntry(b) ? 1 : 0;
+      return dir === "desc" ? (ca - cb) : (cb - ca);
+    }
+
+    function syncCashReportDatesToMonth(year, month) {
+      const dim = new Date(year, month + 1, 0).getDate();
+      const rs = document.getElementById("cashRepStart");
+      const re = document.getElementById("cashRepEnd");
+      if (rs) rs.value = formatDateKey(year, month, 1);
+      if (re) re.value = formatDateKey(year, month, dim);
+    }
+
+    function setCashReportToViewMonth() {
+      syncCashReportDatesToMonth(cwViewYear, cwViewMonth);
+      renderCashLetterReport();
+    }
     const DEFAULT_CW_TEMPLATES = [
       { id: "tpl_cha", type: "expense", category: "Food & Snacks", amount: 40, note: "Cha / Nashta" },
       { id: "tpl_bus", type: "expense", category: "Transport", amount: 30, note: "Bus / Metro" },
@@ -9221,12 +9363,12 @@
           entry.settled = false;
           entry.repayments = [];
         }
-        const nextList = [entry, ...(currentUserProfile.personalCash || [])];
+        const nextList = [entry, ...getRealCashEntries()];
         await updateDoc(doc(db, "users", currentAuthUser.uid), { personalCash: nextList });
         showToast(`Logged ${entry.note} (৳${cwFmtAmt(entry.amount)})!`, {
           type: "success",
           onUndo: async () => {
-            const cur = currentUserProfile.personalCash || [];
+            const cur = getRealCashEntries();
             await updateDoc(doc(db, "users", currentAuthUser.uid), { personalCash: cur.filter((x) => x.id !== entry.id) });
             showToast("Template entry removed!", "info");
           }
@@ -9370,7 +9512,7 @@
       const entry = { id: genId("pc"), type: cashEntryType, category, amount, date, note };
       if (isLoan) { entry.settled = false; entry.repayments = []; }
       await updateDoc(doc(db, "users", currentAuthUser.uid), {
-        personalCash: [entry, ...(currentUserProfile.personalCash || [])]
+        personalCash: [entry, ...getRealCashEntries()]
       });
       document.getElementById("cashAmount").value = "";
       document.getElementById("cashNote").value = "";
@@ -9381,7 +9523,8 @@
 
     async function duplicatePersonalCashEntry(id) {
       if (!currentAuthUser || !currentUserProfile) return;
-      const list = currentUserProfile.personalCash || [];
+      if (String(id || "").startsWith("carry_")) return showToast("Auto carry-forward entry cannot be duplicated.", "warn");
+      const list = getRealCashEntries();
       const src = list.find((x) => x && x.id === id);
       if (!src) return;
       const todayKey = getTodayInfo().key;
@@ -9399,7 +9542,7 @@
       showToast(`Duplicated "${copy.category}" (৳${cwFmtAmt(copy.amount)}) to Today!`, {
         type: "success",
         onUndo: async () => {
-          const cur = currentUserProfile.personalCash || [];
+          const cur = getRealCashEntries();
           await updateDoc(doc(db, "users", currentAuthUser.uid), { personalCash: cur.filter((x) => x.id !== copy.id) });
           showToast("Duplicate removed!", "info");
         }
@@ -9407,7 +9550,8 @@
     }
 
     async function deletePersonalCashEntry(id) {
-      const list = currentUserProfile.personalCash || [];
+      if (String(id || "").startsWith("carry_")) return showToast("Auto carry-forward entry cannot be deleted.", "warn");
+      const list = getRealCashEntries();
       const removedIdx = list.findIndex((x) => x.id === id);
       if (removedIdx === -1) return;
       const removed = list[removedIdx];
@@ -9422,7 +9566,7 @@
       showToast("Transaction deleted", {
         type: "info",
         onUndo: async () => {
-          const cur = currentUserProfile.personalCash || [];
+          const cur = getRealCashEntries();
           if (!cur.some((x) => x.id === removed.id)) {
             const copy = [...cur];
             copy.splice(Math.min(removedIdx, copy.length), 0, removed);
@@ -9434,7 +9578,8 @@
     }
 
     async function toggleCashSettled(id) {
-      const updated = (currentUserProfile.personalCash || []).map((x) =>
+      if (String(id || "").startsWith("carry_")) return showToast("Auto carry-forward entry is locked.", "warn");
+      const updated = getRealCashEntries().map((x) =>
         x.id !== id ? x : { ...x, settled: !x.settled }
       );
       await updateDoc(doc(db, "users", currentAuthUser.uid), { personalCash: updated });
@@ -9445,7 +9590,8 @@
     /* ---- Partial Pay / Receive Modal & Repayment History ---- */
     function openCwPartialModal(loanId) {
       if (!currentUserProfile) return;
-      const item = (currentUserProfile.personalCash || []).find((x) => x && x.id === loanId);
+      if (String(loanId || "").startsWith("carry_")) return showToast("Auto carry-forward entry is locked.", "warn");
+      const item = getRealCashEntries().find((x) => x && x.id === loanId);
       if (!item || (item.type !== "borrowed" && item.type !== "lent")) return;
       _cwPartialLoanId = loanId;
       document.getElementById("cwPartialDate").value = getTodayInfo().key;
@@ -9461,7 +9607,7 @@
 
     function renderCwPartialModal() {
       if (!currentUserProfile || !_cwPartialLoanId) return;
-      const item = (currentUserProfile.personalCash || []).find((x) => x && x.id === _cwPartialLoanId);
+      const item = getRealCashEntries().find((x) => x && x.id === _cwPartialLoanId);
       if (!item) { closeModal("cwPartialModal"); return; }
 
       const isBor = item.type === "borrowed";
@@ -9523,7 +9669,7 @@
     async function submitCwPartialRepay(e) {
       e.preventDefault();
       if (!currentAuthUser || !currentUserProfile || !_cwPartialLoanId) return;
-      const list = currentUserProfile.personalCash || [];
+      const list = getRealCashEntries();
       const item = list.find((x) => x && x.id === _cwPartialLoanId);
       if (!item) return;
 
@@ -9559,7 +9705,7 @@
 
     async function deleteCwRepayment(loanId, repId) {
       if (!currentAuthUser || !currentUserProfile) return;
-      const list = currentUserProfile.personalCash || [];
+      const list = getRealCashEntries();
       const item = list.find((x) => x && x.id === loanId);
       if (!item) return;
       const target = getLoanRepayments(item).find((r) => r && r.id === repId);
@@ -9599,7 +9745,8 @@
     }
 
     function openEditPersonalCash(id) {
-      const item = (currentUserProfile.personalCash || []).find((x) => x.id === id);
+      if (String(id || "").startsWith("carry_")) return showToast("Auto carry-forward entry cannot be edited.", "warn");
+      const item = getRealCashEntries().find((x) => x.id === id);
       if (!item) return;
       document.getElementById("editCashId").value = item.id;
       document.getElementById("editCashType").value = item.type || "expense";
@@ -9623,7 +9770,8 @@
       const date = document.getElementById("editCashDate").value;
       const note = document.getElementById("editCashNote").value.trim();
 
-      const updated = (currentUserProfile.personalCash || []).map((x) => {
+      if (String(id || "").startsWith("carry_")) { closeModal("editCashModal"); return showToast("Auto carry-forward entry cannot be edited.", "warn"); }
+      const updated = getRealCashEntries().map((x) => {
         if (x.id !== id) return x;
         if (!isLoan) return { ...x, type, category, amount, date, note, settled: false, repayments: [] };
         const reps = getLoanRepayments(x);
@@ -9645,7 +9793,7 @@
         version: 2,
         exportedAt: new Date().toISOString(),
         accountName: currentUserProfile.name || "Member",
-        personalCash: currentUserProfile.personalCash || [],
+        personalCash: getRealCashEntries(),
         cashTemplates: getCwTemplates()
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
@@ -9669,6 +9817,7 @@
 
     function sanitizeCwEntry(raw) {
       if (!raw || typeof raw !== "object") return null;
+      if (isCarryForwardEntry(raw)) return null;
       const type = String(raw.type || "").toLowerCase().trim();
       if (!["income", "expense", "borrowed", "lent"].includes(type)) return null;
       const amount = cwRound2(parseFloat(raw.amount));
@@ -9742,7 +9891,7 @@
         const rawTpls = (!Array.isArray(parsed) && Array.isArray(parsed.cashTemplates)) ? parsed.cashTemplates : [];
         const validTpls = rawTpls.map(sanitizeCwTemplate).filter(Boolean).slice(0, 12);
 
-        const existingIds = new Set((currentUserProfile.personalCash || []).map((x) => x.id));
+        const existingIds = new Set(getRealCashEntries().map((x) => x.id));
         const newCount = validEntries.filter((x) => !existingIds.has(x.id)).length;
         const dupCount = validEntries.length - newCount;
 
@@ -9761,7 +9910,7 @@
     async function applyCwJsonRestore(mode) {
       if (!currentAuthUser || !currentUserProfile || !_cwPendingRestore) return;
       const pending = _cwPendingRestore;
-      const prevCash = [...(currentUserProfile.personalCash || [])];
+      const prevCash = [...getRealCashEntries()];
       const prevTpls = currentUserProfile.cashTemplates ? [...currentUserProfile.cashTemplates] : null;
 
       if (mode === "replace" && prevCash.length > 0) {
@@ -9813,16 +9962,28 @@
 
     /* ---- Letter Report & CSV ---- */
     function getFilteredCashReportEntries() {
-      const all = (currentUserProfile && currentUserProfile.personalCash) || [];
+      const realAll = getRealCashEntries();
       const start = document.getElementById("cashRepStart").value;
       const end = document.getElementById("cashRepEnd").value;
       const type = document.getElementById("cashRepType").value;
-      return all.filter((x) => {
-        if (type !== "all" && x.type !== type) return false;
+
+      let pool = realAll.filter((x) => {
         if (start && x.date < start) return false;
         if (end && x.date > end) return false;
         return true;
-      }).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      });
+
+      if (start && /^\d{4}-\d{2}-01$/.test(start)) {
+        const [sy, sm1] = start.split("-").map(Number);
+        const carry = buildCarryForwardEntryForMonth(realAll, sy, sm1 - 1);
+        if (carry && (!end || carry.date <= end)) {
+          pool = [...pool, carry];
+        }
+      }
+
+      return pool
+        .filter((x) => type === "all" || x.type === type)
+        .sort((a, b) => sortCwEntries(a, b, "desc"));
     }
 
     function resetCashReportFilters() {
@@ -9852,7 +10013,8 @@
       const len = cwRound2(lenList.reduce((s, x) => s + getLoanRemaining(x), 0));
       const net = cwRound2((inc + bor) - (exp + len));
 
-      document.getElementById("cashLetterYear").textContent = t.year;
+      const repYear = (start && /^\d{4}/.test(start)) ? start.slice(0, 4) : (end && /^\d{4}/.test(end) ? end.slice(0, 4) : t.year);
+      document.getElementById("cashLetterYear").textContent = repYear;
       document.getElementById("cashLetterHolder").textContent = currentUserProfile.name || "Member";
       document.getElementById("cashLetterDear").textContent = currentUserProfile.name || "Member";
       document.getElementById("cashLetterEmail").textContent = currentUserProfile.email || "—";
@@ -9888,9 +10050,11 @@
               const st = isLoan ? getLoanStatus(item) : "normal";
               const rem = isLoan ? getLoanRemaining(item) : Number(item.amount || 0);
               const repaid = isLoan ? getLoanRepaidTotal(item) : 0;
-              const statusSuffix = st === "settled"
-                ? " (Settled)"
-                : (st === "partial" ? ` (Partial · Paid ৳${cwFmtAmt(repaid)} / Left ৳${cwFmtAmt(rem)})` : "");
+              const statusSuffix = isCarryForwardEntry(item)
+                ? " (Auto)"
+                : st === "settled"
+                  ? " (Settled)"
+                  : (st === "partial" ? ` (Partial · Paid ৳${cwFmtAmt(repaid)} / Left ৳${cwFmtAmt(rem)})` : "");
               const dispAmt = st === "partial" ? rem : Number(item.amount || 0);
               return `
               <tr style="${st === "settled" ? "opacity:0.55; text-decoration:line-through;" : ""}">
@@ -9932,7 +10096,7 @@
       list.forEach((x) => {
         const isLoan = x.type === "borrowed" || x.type === "lent";
         const sign = (x.type === "income" || x.type === "borrowed") ? 1 : -1;
-        const st = isLoan ? getLoanStatus(x) : "normal";
+        const st = isCarryForwardEntry(x) ? "auto_carry" : (isLoan ? getLoanStatus(x) : "normal");
         const repaid = isLoan ? getLoanRepaidTotal(x) : 0;
         const rem = isLoan ? getLoanRemaining(x) : Number(x.amount || 0);
         const signedVal = isLoan ? (st === "settled" ? 0 : sign * rem) : sign * Number(x.amount || 0);
@@ -9962,26 +10126,28 @@
     function renderPersonalCash() {
       if (!currentUserProfile) return;
       const t = getTodayInfo();
-      const allEntries = currentUserProfile.personalCash || [];
+      const realEntries = getRealCashEntries();
+      const allWithCarry = getAllEntriesWithCarry(realEntries, cwViewYear, cwViewMonth);
 
       // Populate Haolat person autocomplete datalist
       const dl = document.getElementById("cwPersonSuggestions");
       if (dl) {
         const uniqPeople = Array.from(new Set(
-          allEntries.filter((x) => x && (x.type === "borrowed" || x.type === "lent") && x.category).map((x) => String(x.category).trim())
+          realEntries.filter((x) => x && (x.type === "borrowed" || x.type === "lent") && x.category).map((x) => String(x.category).trim())
         )).sort((a, b) => a.localeCompare(b));
         dl.innerHTML = uniqPeople.map((p) => `<option value="${escText(p)}"></option>`).join("");
       }
 
       // 1. Unified Hero Footer Summary (Today / Yesterday / This Month)
-      const curMk = getCwMonthKey(t.year, t.month);
       const yestKey = addDaysToDateKey(t.key, -1);
-      const stripList = allEntries.filter((x) => {
-        if (!x || !x.date) return false;
-        if (cwStripMode === "today") return x.date === t.key;
-        if (cwStripMode === "yesterday") return x.date === yestKey;
-        return x.date.slice(0, 7) === curMk;
-      });
+      const stripList = cwStripMode === "month"
+        ? getMonthEntriesWithCarry(realEntries, t.year, t.month)
+        : realEntries.filter((x) => {
+            if (!x || !x.date) return false;
+            if (cwStripMode === "today") return x.date === t.key;
+            if (cwStripMode === "yesterday") return x.date === yestKey;
+            return false;
+          });
       const stTotals = calcCwTotals(stripList);
       const stFlowNet = cwRound2(stTotals.inc - stTotals.exp);
       const stSel = document.getElementById("cwStripSelect");
@@ -10003,15 +10169,21 @@
       const rSel = document.getElementById("cwRangeSelect");
       if (rSel) rSel.value = cwRangeMode;
 
-      const periodEntries = (cwRangeMode === "all")
-        ? allEntries
-        : allEntries.filter((x) => x && x.date && x.date >= range.start && x.date <= range.end);
+      const realPeriodEntries = (cwRangeMode === "all")
+        ? realEntries
+        : realEntries.filter((x) => x && x.date && x.date >= range.start && x.date <= range.end);
 
       const openingEntries = (cwRangeMode === "all" || !range.start)
         ? []
-        : allEntries.filter((x) => x && x.date && x.date < range.start);
+        : realEntries.filter((x) => x && x.date && x.date < range.start);
 
-      const allTotals = calcCwTotals(allEntries);
+      const isMonthMode = cwRangeMode === "month";
+      const periodEntries = isMonthMode
+        ? getMonthEntriesWithCarry(realEntries, cwViewYear, cwViewMonth)
+        : realPeriodEntries;
+
+      const allTotals = calcCwTotals(realEntries);
+      const realPTotals = calcCwTotals(realPeriodEntries);
       const pTotals = calcCwTotals(periodEntries);
       const openTotals = calcCwTotals(openingEntries);
 
@@ -10022,8 +10194,10 @@
       const totalLen = pTotals.len;
       const netBal = pTotals.net;
 
-      // Hero Balance reflects real Cash in Hand (opening carry-forward + period net)
-      const cashInHand = cwRangeMode === "all" ? allTotals.net : cwRound2(openTotals.net + pTotals.net);
+      // Hero Balance reflects real Cash in Hand (opening carry-forward + period net, zero double-count)
+      const cashInHand = cwRangeMode === "all"
+        ? allTotals.net
+        : (isMonthMode ? pTotals.net : cwRound2(openTotals.net + realPTotals.net));
       setAnimatedValue("cashKpiBal", cashInHand, (v) => `${v >= 0 ? "৳" : "-৳"}${cwFmtAmt(Math.abs(v))}`);
       const balEl = document.getElementById("cashKpiBal");
       if (balEl) balEl.className = `cw-hero-val mono ${cashInHand < 0 ? "is-neg" : "is-pos"}`;
@@ -10031,13 +10205,13 @@
       const pNetChip = document.getElementById("cwPeriodNetChip");
       if (carryChip) {
         carryChip.textContent = cwRangeMode === "all"
-          ? `${allEntries.length} total items`
+          ? `${realEntries.length} total items`
           : `Opening ${openTotals.net >= 0 ? "৳" : "-৳"}${cwFmtAmt(Math.abs(openTotals.net))}`;
       }
       if (pNetChip) {
         pNetChip.textContent = cwRangeMode === "all"
           ? "All-time cash"
-          : `Period net ${pTotals.net >= 0 ? "+" : "−"}৳${cwFmtAmt(Math.abs(pTotals.net))}`;
+          : `Period net ${realPTotals.net >= 0 ? "+" : "−"}৳${cwFmtAmt(Math.abs(realPTotals.net))}`;
       }
 
       setAnimatedValue("cashKpiInc", totalInc, (v) => `৳${cwFmtAmt(v)}`);
@@ -10095,20 +10269,20 @@
       const clrDateBtn = document.getElementById("cwHistDateClearBtn");
       if (clrDateBtn) clrDateBtn.classList.toggle("hidden", cwHistDateMode === "all");
 
-      let histBase = periodEntries;
+      let histBase = cwRangeMode === "all" ? allWithCarry : periodEntries;
       let histScopeLbl = cwRangeMode === "all" ? "All Time" : range.label;
       if (cwHistDateMode === "today") {
-        histBase = allEntries.filter((x) => x && x.date === t.key);
+        histBase = realEntries.filter((x) => x && x.date === t.key);
         histScopeLbl = `Today (${t.key})`;
       } else if (cwHistDateMode === "yesterday") {
-        histBase = allEntries.filter((x) => x && x.date === yestKey);
+        histBase = realEntries.filter((x) => x && x.date === yestKey);
         histScopeLbl = `Yesterday (${yestKey})`;
       } else if (cwHistDateMode === "week") {
         const wb = getCwWeekBounds(t.key);
-        histBase = allEntries.filter((x) => x && x.date && x.date >= wb.start && x.date <= wb.end);
+        histBase = realEntries.filter((x) => x && x.date && x.date >= wb.start && x.date <= wb.end);
         histScopeLbl = `This Week (${wb.start.slice(5)} to ${wb.end.slice(5)})`;
       } else if (cwHistDateMode === "custom" && cwHistCustomDate) {
-        histBase = allEntries.filter((x) => x && x.date === cwHistCustomDate);
+        histBase = allWithCarry.filter((x) => x && x.date === cwHistCustomDate);
         histScopeLbl = cwHistCustomDate;
       }
 
@@ -10123,12 +10297,11 @@
           if (!q) return true;
           return `${x.date || ""} ${x.type || ""} ${x.category || ""} ${x.note || ""} ${x.amount || ""}`.toLowerCase().includes(q);
         })
-        .sort((a, b) => cashHistorySort === "desc"
-          ? (b.date || "").localeCompare(a.date || "")
-          : (a.date || "").localeCompare(b.date || ""));
+        .sort((a, b) => sortCwEntries(a, b, cashHistorySort));
 
-      // Filtered Summary Strip
-      const fTotals = calcCwTotals(filtered);
+      // Filtered Summary Strip (avoid double-counting carry-forward across multi-month views)
+      const hasMultiMonths = new Set(filtered.map((x) => (x.date || "").slice(0, 7)).filter(Boolean)).size > 1;
+      const fTotals = calcCwTotals(hasMultiMonths ? filtered.filter((x) => !isCarryForwardEntry(x)) : filtered);
       const fFlowNet = cwRound2(fTotals.inc - fTotals.exp);
       const sumBar = document.getElementById("cwHistSummaryBar");
       if (sumBar) {
@@ -10183,7 +10356,8 @@
 
         const cardsHtml = items.map((item) => {
           const tm = typeMeta[item.type] || typeMeta.expense;
-          const isLoan = item.type === "borrowed" || item.type === "lent";
+          const isCarry = isCarryForwardEntry(item);
+          const isLoan = !isCarry && (item.type === "borrowed" || item.type === "lent");
           const st = isLoan ? getLoanStatus(item) : "normal";
           const reps = isLoan ? getLoanRepayments(item) : [];
           const repaid = isLoan ? getLoanRepaidTotal(item) : 0;
@@ -10192,9 +10366,11 @@
           const pctPaid = (isLoan && orig > 0) ? Math.min(100, Math.round((st === "settled" ? 100 : (repaid / orig) * 100))) : 0;
           const drawerOpen = isLoan && _cwExpandedLoans.has(item.id);
 
-          const statusPill = st === "settled"
-            ? ` <span class="pill inline-ico" style="color:var(--pos-col); font-size:0.68rem;">${ico("check")} Settled</span>`
-            : (st === "partial" ? ` <span class="pill inline-ico" style="color:#d97706; font-size:0.68rem;">Partial · ${pctPaid}%</span>` : "");
+          const statusPill = isCarry
+            ? ` <span class="pill inline-ico" style="color:var(--text-muted); font-size:0.68rem;" title="${escText(item.fromLabel ? "From " + item.fromLabel : "Auto Carry-Forward")}">${ico("lock")} Auto · Locked</span>`
+            : st === "settled"
+              ? ` <span class="pill inline-ico" style="color:var(--pos-col); font-size:0.68rem;">${ico("check")} Settled</span>`
+              : (st === "partial" ? ` <span class="pill inline-ico" style="color:#d97706; font-size:0.68rem;">Partial · ${pctPaid}%</span>` : "");
 
           const partialBtn = (isLoan && st !== "settled")
             ? `<button type="button" class="btn ${item.type === "borrowed" ? "btn-amber" : "btn-violet"} btn-sm" onclick="openCwPartialModal('${escText(item.id)}')">${ico("plus")} Partial</button>`
@@ -10227,10 +10403,17 @@
             ? `<div class="cw-tx-amt ${tm.cls}">${tm.sign}৳${cwFmtAmt(rem)}</div><div class="cw-tx-sub-amt">left of ৳${cwFmtAmt(orig)}</div>`
             : `<div class="cw-tx-amt ${tm.cls} ${st === "settled" ? "settled-strike" : ""}">${tm.sign}৳${cwFmtAmt(orig)}</div>`;
 
-          return `<div class="cw-tx-card type-${escText(item.type)} ${st === "settled" ? "is-settled" : ""}">
+          const actionsHtml = isCarry
+            ? `<span class="pill inline-ico" style="font-size:0.7rem; color:var(--text-muted); opacity:0.85;">${ico("lock")} Read-only</span>`
+            : `${partialBtn}${histToggleBtn}${settleBtn}
+                <button type="button" class="btn btn-ghost btn-sm cw-ico-act" title="Duplicate to Today" aria-label="Duplicate to Today" onclick="duplicatePersonalCashEntry('${escText(item.id)}')">${ico("copy")}</button>
+                <button type="button" class="btn btn-peach btn-sm cw-ico-act" title="Edit" aria-label="Edit" onclick="openEditPersonalCash('${escText(item.id)}')">${ico("edit")}</button>
+                <button type="button" class="btn btn-danger btn-sm cw-ico-act" title="Delete" aria-label="Delete" onclick="deletePersonalCashEntry('${escText(item.id)}')">${ico("trash")}</button>`;
+
+          return `<div class="cw-tx-card type-${escText(item.type)} ${isCarry ? "is-carry" : ""} ${st === "settled" ? "is-settled" : ""}">
             <div class="cw-tx-main">
               <div class="cw-tx-left">
-                ${avatarHtml(item.category, true)}
+                ${isCarry ? `<span class="cw-carry-ico" aria-hidden="true">${ico("refresh")}</span>` : avatarHtml(item.category, true)}
                 <div class="cw-tx-info">
                   <div class="cw-tx-top">
                     <span class="cw-type-dot type-${escText(item.type)}" aria-hidden="true"></span><span class="cw-tx-title ${st === "settled" ? "settled-strike" : ""}">${escText(item.category)}</span>
@@ -10241,10 +10424,7 @@
               </div>
               <div class="cw-tx-amt-col">${amtDisplay}</div>
               <div class="cw-tx-acts">
-                ${partialBtn}${histToggleBtn}${settleBtn}
-                <button type="button" class="btn btn-ghost btn-sm cw-ico-act" title="Duplicate to Today" aria-label="Duplicate to Today" onclick="duplicatePersonalCashEntry('${escText(item.id)}')">${ico("copy")}</button>
-                <button type="button" class="btn btn-peach btn-sm cw-ico-act" title="Edit" aria-label="Edit" onclick="openEditPersonalCash('${escText(item.id)}')">${ico("edit")}</button>
-                <button type="button" class="btn btn-danger btn-sm cw-ico-act" title="Delete" aria-label="Delete" onclick="deletePersonalCashEntry('${escText(item.id)}')">${ico("trash")}</button>
+                ${actionsHtml}
               </div>
             </div>
             ${loanProgHtml}
@@ -10301,7 +10481,8 @@
       "Home / Family": '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
       "Tuition / Salary": '<rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>',
       "Freelance / Bonus": '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
-      "Other Income": '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/>'
+      "Other Income": '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/>',
+      "Transfer from Previous Month": SVG_PATHS.refresh
     };
     const CW_MFS_SHORT_CAT = {
       "Food & Snacks": "Food",
@@ -10313,7 +10494,8 @@
       "Home / Family": "Home",
       "Tuition / Salary": "Salary",
       "Freelance / Bonus": "Freelance",
-      "Other Income": "Other"
+      "Other Income": "Other",
+      "Transfer from Previous Month": "Prev Month"
     };
 
     function cwMfsHaptic(ms = 8) {
@@ -10457,7 +10639,8 @@
     function buildCwMfsTxRowHtml(item) {
       const todayKey = getTodayInfo().key;
       const yestKey = addDaysToDateKey(todayKey, -1);
-      const isLoan = item.type === "borrowed" || item.type === "lent";
+      const isCarry = isCarryForwardEntry(item);
+      const isLoan = !isCarry && (item.type === "borrowed" || item.type === "lent");
       const st = getLoanStatus(item);
       const orig = Number(item.amount || 0);
       const rem = isLoan ? getLoanRemaining(item) : orig;
@@ -10469,22 +10652,26 @@
       if (item.note && item.note !== item.category) subParts.push(item.note);
       if (dtLbl) subParts.push(dtLbl);
       if (isLoan && st === "partial") subParts.push(`of ${cwMfsMoney(orig)}`);
-      const tagHtml = isLoan
-        ? (st === "settled" ? `<div class="cw-mfs-tx-tag is-settled">Settled</div>` : st === "partial" ? `<div class="cw-mfs-tx-tag is-partial">Partial</div>` : `<div class="cw-mfs-tx-tag">${item.type === "borrowed" ? "You owe" : "You get"}</div>`)
-        : `<div class="cw-mfs-tx-tag">${item.type === "income" ? "Income" : "Expense"}</div>`;
-
-      return `<div class="cw-mfs-swipe-row" data-id="${escText(item.id)}">
-        <div class="cw-mfs-swipe-bg" aria-hidden="true">
+      const tagHtml = isCarry
+        ? `<div class="cw-mfs-tx-tag is-locked">Auto · Locked</div>`
+        : isLoan
+          ? (st === "settled" ? `<div class="cw-mfs-tx-tag is-settled">Settled</div>` : st === "partial" ? `<div class="cw-mfs-tx-tag is-partial">Partial</div>` : `<div class="cw-mfs-tx-tag">${item.type === "borrowed" ? "You owe" : "You get"}</div>`)
+          : `<div class="cw-mfs-tx-tag">${item.type === "income" ? "Income" : "Expense"}</div>`;
+      const swipeBgHtml = isCarry ? "" : `<div class="cw-mfs-swipe-bg" aria-hidden="true">
           <span class="cw-mfs-sw-l">${ico("copy")} Duplicate</span>
           <span class="cw-mfs-sw-r">Delete ${ico("trash")}</span>
-        </div>
-        <div class="cw-mfs-tx-fg ${st === "settled" ? "is-settled" : ""}" data-id="${escText(item.id)}"
-             onclick="cwMfsRowTap('${escText(item.id)}')"
+        </div>`;
+      const touchAttrs = isCarry ? "" : `
              ontouchstart="cwMfsTouchStart(event, '${escText(item.id)}')"
              ontouchmove="cwMfsTouchMove(event)"
              ontouchend="cwMfsTouchEnd(event)"
-             ontouchcancel="cwMfsTouchEnd(event)">
-          <div class="cw-mfs-tx-ico type-${escText(item.type)}">${cwMfsCatIcon(item.category, item.type)}</div>
+             ontouchcancel="cwMfsTouchEnd(event)"`;
+
+      return `<div class="cw-mfs-swipe-row" data-id="${escText(item.id)}">
+        ${swipeBgHtml}
+        <div class="cw-mfs-tx-fg ${st === "settled" ? "is-settled" : ""}" data-id="${escText(item.id)}"
+             onclick="cwMfsRowTap('${escText(item.id)}')"${touchAttrs}>
+          <div class="cw-mfs-tx-ico ${isCarry ? "is-carry" : "type-" + escText(item.type)}">${cwMfsCatIcon(item.category, item.type)}</div>
           <div class="cw-mfs-tx-mid">
             <div class="cw-mfs-tx-title">${escText(item.category || "Entry")}</div>
             <div class="cw-mfs-tx-sub">${escText(subParts.join(" · ") || (item.type === "income" ? "Income" : "Expense"))}</div>
@@ -10498,6 +10685,7 @@
     }
 
     function cwMfsTouchStart(ev, id) {
+      if (String(id || "").startsWith("carry_")) return;
       if (!ev.touches || ev.touches.length !== 1) return;
       const t = ev.touches[0];
       _cwMfsDidSwipe = false;
@@ -10554,7 +10742,7 @@
       const scopeTxt = cwRangeMode === "all" ? "All Time" : `${SHORT_MONTHS[cwViewMonth]} ${cwViewYear}`;
       const balMasked = cwMfsPrivacy ? "৳ •••••" : `${cashInHand < 0 ? "−" : ""}৳${cwFmtAmt(Math.abs(cashInHand))}`;
       const tpls = getCwTemplates().slice(0, 8);
-      const recent = allEntries.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 5);
+      const recent = allEntries.slice().sort((a, b) => sortCwEntries(a, b, "desc")).slice(0, 5);
 
       const tplHtml = tpls.map((tp) => {
         const isInc = tp.type === "income";
@@ -10651,7 +10839,8 @@
 
       const t = getTodayInfo();
       const yestKey = addDaysToDateKey(t.key, -1);
-      const allEntries = currentUserProfile.personalCash || [];
+      const realEntries = getRealCashEntries();
+      const allWithCarry = getAllEntriesWithCarry(realEntries, cwViewYear, cwViewMonth);
       const range = getCwRangeBounds();
 
       const pills = [
@@ -10669,14 +10858,18 @@
         `<button type="button" class="cw-mfs-fpill ${p.on ? "active" : ""}" onclick="setCwMfsActFilter('${p.k}','${p.v}')">${escText(p.lbl)}</button>`
       ).join("");
 
-      let base = cwRangeMode === "all" ? allEntries : allEntries.filter((x) => x && x.date && x.date >= range.start && x.date <= range.end);
-      if (cwHistDateMode === "today") base = allEntries.filter((x) => x && x.date === t.key);
-      else if (cwHistDateMode === "yesterday") base = allEntries.filter((x) => x && x.date === yestKey);
+      let base = cwRangeMode === "all"
+        ? allWithCarry
+        : (cwRangeMode === "month"
+          ? getMonthEntriesWithCarry(realEntries, cwViewYear, cwViewMonth)
+          : realEntries.filter((x) => x && x.date && x.date >= range.start && x.date <= range.end));
+      if (cwHistDateMode === "today") base = realEntries.filter((x) => x && x.date === t.key);
+      else if (cwHistDateMode === "yesterday") base = realEntries.filter((x) => x && x.date === yestKey);
       else if (cwHistDateMode === "week") {
         const wb = getCwWeekBounds(t.key);
-        base = allEntries.filter((x) => x && x.date && x.date >= wb.start && x.date <= wb.end);
+        base = realEntries.filter((x) => x && x.date && x.date >= wb.start && x.date <= wb.end);
       } else if (cwHistDateMode === "custom" && cwHistCustomDate) {
-        base = allEntries.filter((x) => x && x.date === cwHistCustomDate);
+        base = allWithCarry.filter((x) => x && x.date === cwHistCustomDate);
       }
 
       const msi = document.getElementById("cwMfsSearchInput");
@@ -10687,9 +10880,10 @@
       const items = base
         .filter((x) => x && (cashHistoryFilter === "all" || x.type === cashHistoryFilter))
         .filter((x) => !q || `${x.date || ""} ${x.type || ""} ${x.category || ""} ${x.note || ""} ${x.amount || ""}`.toLowerCase().includes(q))
-        .sort((a, b) => cashHistorySort === "desc" ? (b.date || "").localeCompare(a.date || "") : (a.date || "").localeCompare(b.date || ""));
+        .sort((a, b) => sortCwEntries(a, b, cashHistorySort));
 
-      const tot = calcCwTotals(items);
+      const hasMultiMonths = new Set(items.map((x) => (x.date || "").slice(0, 7)).filter(Boolean)).size > 1;
+      const tot = calcCwTotals(hasMultiMonths ? items.filter((x) => !isCarryForwardEntry(x)) : items);
       const netFlow = cwRound2(tot.inc - tot.exp);
       const metaBar = `<div class="cw-mfs-act-meta">
         <span>${items.length} item${items.length === 1 ? "" : "s"}</span>
@@ -10722,7 +10916,7 @@
     function renderCwMfsHaolat() {
       const el = document.getElementById("cwMfsHaolat");
       if (!el || !currentUserProfile) return;
-      const allLoans = (currentUserProfile.personalCash || []).filter((x) => x && (x.type === "borrowed" || x.type === "lent"));
+      const allLoans = getRealCashEntries().filter((x) => x && (x.type === "borrowed" || x.type === "lent"));
       const activeLoans = allLoans.filter((x) => getLoanStatus(x) !== "settled");
       const settledLoans = allLoans.filter((x) => getLoanStatus(x) === "settled");
 
@@ -10823,13 +11017,11 @@
     function renderCwMfsStats() {
       const el = document.getElementById("cwMfsStats");
       if (!el || !currentUserProfile) return;
-      const allEntries = currentUserProfile.personalCash || [];
-      const curMk = getCwMonthKey(cwViewYear, cwViewMonth);
+      const realEntries = getRealCashEntries();
       const prevDt = new Date(cwViewYear, cwViewMonth - 1, 1);
-      const prevMk = getCwMonthKey(prevDt.getFullYear(), prevDt.getMonth());
 
-      const curList = allEntries.filter((x) => x && x.date && x.date.slice(0, 7) === curMk);
-      const prevList = allEntries.filter((x) => x && x.date && x.date.slice(0, 7) === prevMk);
+      const curList = getMonthEntriesWithCarry(realEntries, cwViewYear, cwViewMonth);
+      const prevList = getMonthEntriesWithCarry(realEntries, prevDt.getFullYear(), prevDt.getMonth());
       const ct = calcCwTotals(curList);
       const pt = calcCwTotals(prevList);
       const maxExp = Math.max(ct.exp, pt.exp, 1);
@@ -10955,27 +11147,31 @@
     function renderCwMfsApp() {
       if (window.innerWidth > 960 || !currentUserProfile) return;
       const t = getTodayInfo();
-      const allEntries = currentUserProfile.personalCash || [];
+      const realEntries = getRealCashEntries();
+      const allWithCarry = getAllEntriesWithCarry(realEntries, cwViewYear, cwViewMonth);
       const range = getCwRangeBounds();
-      const periodEntries = cwRangeMode === "all" ? allEntries : allEntries.filter((x) => x && x.date && x.date >= range.start && x.date <= range.end);
-      const openingEntries = (cwRangeMode === "all" || !range.start) ? [] : allEntries.filter((x) => x && x.date && x.date < range.start);
+      const isMonthMode = cwRangeMode === "month";
+      const realPeriodEntries = cwRangeMode === "all" ? realEntries : realEntries.filter((x) => x && x.date && x.date >= range.start && x.date <= range.end);
+      const periodEntries = isMonthMode ? getMonthEntriesWithCarry(realEntries, cwViewYear, cwViewMonth) : realPeriodEntries;
+      const openingEntries = (cwRangeMode === "all" || !range.start) ? [] : realEntries.filter((x) => x && x.date && x.date < range.start);
       const pTotals = calcCwTotals(periodEntries);
-      const allTotals = calcCwTotals(allEntries);
+      const realPTotals = calcCwTotals(realPeriodEntries);
+      const allTotals = calcCwTotals(realEntries);
       const openTotals = calcCwTotals(openingEntries);
-      const cashInHand = cwRangeMode === "all" ? allTotals.net : cwRound2(openTotals.net + pTotals.net);
-      const todayTotals = calcCwTotals(allEntries.filter((x) => x && x.date === t.key));
+      const cashInHand = cwRangeMode === "all" ? allTotals.net : (isMonthMode ? pTotals.net : cwRound2(openTotals.net + realPTotals.net));
+      const todayTotals = calcCwTotals(realEntries.filter((x) => x && x.date === t.key));
 
       const eyeBtn = document.getElementById("cwMfsEyeBtn");
       if (eyeBtn) eyeBtn.innerHTML = cwMfsPrivacy ? ico("eye") : ico("eyeOff");
 
-      const activeLoanCnt = allEntries.filter((x) => x && (x.type === "borrowed" || x.type === "lent") && getLoanStatus(x) !== "settled").length;
+      const activeLoanCnt = realEntries.filter((x) => x && (x.type === "borrowed" || x.type === "lent") && getLoanStatus(x) !== "settled").length;
       const hBadge = document.getElementById("cwMfsHaolatBadge");
       if (hBadge) {
         hBadge.textContent = activeLoanCnt > 9 ? "9+" : String(activeLoanCnt);
         hBadge.classList.toggle("hidden", activeLoanCnt <= 0);
       }
 
-      renderCwMfsHome(allEntries, periodEntries, cashInHand, pTotals, todayTotals);
+      renderCwMfsHome(allWithCarry, periodEntries, cashInHand, pTotals, todayTotals);
       renderCwMfsActivity();
       renderCwMfsHaolat();
       renderCwMfsStats();
@@ -11069,7 +11265,7 @@
     function renderCwMfsPersonChips() {
       const box = document.getElementById("cwMfsPersonChips");
       if (!box || !currentUserProfile) return;
-      const uniq = Array.from(new Set((currentUserProfile.personalCash || [])
+      const uniq = Array.from(new Set(getRealCashEntries()
         .filter((x) => x && (x.type === "borrowed" || x.type === "lent") && x.category)
         .map((x) => String(x.category).trim()))).slice(0, 10);
       box.innerHTML = uniq.map((p) =>
@@ -11145,7 +11341,7 @@
       if (isLoan) { entry.settled = false; entry.repayments = []; }
       cwMfsHaptic(12);
       await updateDoc(doc(db, "users", currentAuthUser.uid), {
-        personalCash: [entry, ...(currentUserProfile.personalCash || [])]
+        personalCash: [entry, ...getRealCashEntries()]
       });
       closeCwMfsAddSheet();
       showToast(`Saved ${cwMfsMoney(amount, "", true)}!`, "success");
@@ -11189,16 +11385,42 @@
     function renderCwMfsDetail() {
       const box = document.getElementById("cwMfsDetailBody");
       if (!box || !currentUserProfile || !cwMfsDetailId) return;
-      const item = (currentUserProfile.personalCash || []).find((x) => x && x.id === cwMfsDetailId);
+      const item = getAllEntriesWithCarry(getRealCashEntries(), cwViewYear, cwViewMonth).find((x) => x && x.id === cwMfsDetailId);
       if (!item) { closeCwMfsDetail(); return; }
-      const isLoan = item.type === "borrowed" || item.type === "lent";
+      const isCarry = isCarryForwardEntry(item);
+      const isLoan = !isCarry && (item.type === "borrowed" || item.type === "lent");
       const st = getLoanStatus(item);
       const orig = Number(item.amount || 0);
       const repList = getLoanRepayments(item);
       const rem = isLoan ? getLoanRemaining(item) : orig;
       const sign = (item.type === "income" || item.type === "borrowed") ? "+" : "−";
       const col = item.type === "income" ? "var(--mfs-pos)" : item.type === "expense" ? "var(--mfs-neg)" : item.type === "borrowed" ? "var(--mfs-bor)" : "var(--mfs-len)";
-      const typeLabel = { income: "Income", expense: "Expense", borrowed: "Borrowed (নিসি)", lent: "Lent (দিসি)" }[item.type] || item.type;
+      const typeLabel = isCarry
+        ? `${item.type === "income" ? "Income" : "Expense"} · Auto Carry-Forward`
+        : ({ income: "Income", expense: "Expense", borrowed: "Borrowed (নিসি)", lent: "Lent (দিসি)" }[item.type] || item.type);
+
+      if (isCarry) {
+        box.innerHTML = `
+          <div class="cw-mfs-det-hero">
+            <div style="display:inline-flex;">
+              <span class="cw-mfs-tx-ico is-carry" style="width:52px;height:52px;border-radius:16px;">${cwMfsCatIcon(item.category, item.type)}</span>
+            </div>
+            <div class="cw-mfs-det-amt" style="color:${col};" onclick="toggleCwMfsDetailReveal()">${cwMfsMoney(orig, sign, cwMfsDetailReveal)}</div>
+            <div style="font-size:0.78rem;color:var(--mfs-sub);font-weight:700;">${escText(typeLabel)}${cwMfsPrivacy && !cwMfsDetailReveal ? " · Tap amount to reveal" : ""}</div>
+          </div>
+          <div class="cw-mfs-det-rows">
+            <div class="cw-mfs-det-row"><span>Category</span><strong>${escText(item.category || "Transfer from Previous Month")}</strong></div>
+            ${item.fromLabel ? `<div class="cw-mfs-det-row"><span>From Month</span><strong>${escText(item.fromLabel)}</strong></div>` : ""}
+            <div class="cw-mfs-det-row"><span>Date</span><strong class="mono">${escText(item.date || "—")}</strong></div>
+            <div class="cw-mfs-det-row"><span>Note</span><strong>${escText(item.note || "transfer from previous month")}</strong></div>
+            <div class="cw-mfs-det-row"><span>Status</span><strong style="display:inline-flex;align-items:center;gap:5px;">${ico("lock")} Auto · Read-only</strong></div>
+          </div>
+          <div class="cw-mfs-det-acts">
+            <button type="button" class="cw-mfs-det-btn is-pri is-wide" onclick="closeCwMfsDetail()">Close</button>
+          </div>
+        `;
+        return;
+      }
 
       const repHtml = isLoan && repList.length ? `
         <div class="cw-mfs-det-rows">
@@ -12026,7 +12248,7 @@
       openCwMfsAddSheet, closeCwMfsAddSheet, cwMfsKbFocus, setCwMfsAddType, setCwMfsAddCat, setCwMfsPersonChip,
       toggleCwMfsDetailReveal, renderCwMfsCatGrid, setCwMfsDateOffset, syncCwMfsDateChips, cwMfsPadKey,
       saveCwMfsEntry, cwMfsPinTemplate, openCwMfsDetail, closeCwMfsDetail, renderCwMfsDetail,
-      renderPersonalCash, renderCashLetterReport, resetCashReportFilters, exportMyCashCSV, printMyCashLetter,
+      renderPersonalCash, renderCashLetterReport, setCashReportToViewMonth, resetCashReportFilters, exportMyCashCSV, printMyCashLetter,
       openBazarCalc, closeBazarCalc, bcalcKey, applyBazarCalcEntry
     });
   </script>
